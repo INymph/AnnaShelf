@@ -6,6 +6,8 @@ struct SettingsView: View {
     @State private var keyDraft: String = ""
     @State private var showKey: Bool = false
     @State private var busy = false
+    @State private var zlBusy = false
+    @State private var zlResult: (ok: Bool, text: String)?
 
     private var version: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0"
@@ -19,6 +21,7 @@ struct SettingsView: View {
                     VStack(spacing: 14) {
                         mirrorCard
                         keyCard
+                        zlibCard
                         challengeCard
                         storageCard
                         aboutCard
@@ -198,6 +201,118 @@ struct SettingsView: View {
                 .foregroundStyle(Palette.muted)
         }
         .glass()
+    }
+
+    // MARK: - Z-Library
+
+    private var zlibCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Z-Library",
+                          trailing: state.zl.normalizedDomain.isEmpty ? "未配置" : "已配置")
+
+            field(prompt: "个人域名，如 z-library.sk", text: Binding(
+                get: { state.zl.domain },
+                set: { state.zl.domain = $0 }
+            ), mono: true)
+
+            field(prompt: "登录 cookie（复制整段 Cookie 头）", text: Binding(
+                get: { state.zl.cookie },
+                set: { state.zl.cookie = $0 }
+            ), mono: true, secure: true)
+
+            HStack(spacing: 8) {
+                Button {
+                    Haptic.tap(.medium)
+                    Task { await verifyZlib() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if zlBusy { ProgressView().scaleEffect(0.7).tint(Palette.ink) }
+                        Text("测试")
+                    }
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Palette.ink)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Palette.accent))
+                }
+                .buttonStyle(.plain)
+                .disabled(state.zl.normalizedDomain.isEmpty || zlBusy)
+
+                Button {
+                    Haptic.tap()
+                    state.zl = ZLConfig(domain: "", cookie: "")
+                } label: {
+                    Text("清除")
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(Palette.muted)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.white.opacity(0.06)))
+                }
+                .buttonStyle(.plain)
+                .disabled(state.zl.domain.isEmpty && state.zl.cookie.isEmpty)
+            }
+
+            if let r = zlResult {
+                Text(r.text)
+                    .font(.system(size: 10.5, design: .rounded))
+                    .foregroundStyle(r.ok ? Palette.good : Palette.bad)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text("Z-Library 没有公开 API，且会拦机房 IP。这里填你自己的域名与浏览器里的 cookie：电脑浏览器登录后按 F12 → Network → 任意请求 → 复制整条 Cookie。")
+                .font(.system(size: 10.5, design: .rounded))
+                .foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .glass()
+    }
+
+    @ViewBuilder
+    private func field(prompt: String,
+                       text: Binding<String>,
+                       mono: Bool = false,
+                       secure: Bool = false) -> some View {
+        Group {
+            if secure {
+                SecureField(prompt, text: text)
+            } else {
+                TextField(prompt, text: text)
+            }
+        }
+        .font(.system(size: mono ? 12 : 13, design: mono ? .monospaced : .rounded))
+        .foregroundStyle(Palette.paper)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.white.opacity(0.05))
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Palette.hairline, lineWidth: 0.6)
+        }
+    }
+
+    @MainActor
+    private func verifyZlib() async {
+        zlBusy = true
+        zlResult = nil
+        do {
+            let r = try await PublicSources.zlibrary("the great gatsby", page: 1, config: state.zl)
+            if r.blocked {
+                zlResult = (false, "被拦了：域名可能需要过盾，或 cookie 过期。换域名后重试。")
+            } else if r.results.isEmpty {
+                zlResult = (true, "通了，但没解析到结果（页面结构可能变了）。")
+            } else {
+                zlResult = (true, "通了，解析到 \(r.results.count) 条结果。")
+            }
+        } catch {
+            zlResult = (false, error.localizedDescription)
+        }
+        zlBusy = false
     }
 
     // MARK: - 过盾

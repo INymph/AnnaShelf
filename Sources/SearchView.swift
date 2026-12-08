@@ -11,13 +11,32 @@ final class SearchModel: ObservableObject {
     @Published var page = 1
     @Published var didSearch = false
     @Published var filters = SearchFilters()
+    @Published var source: BookSource = .annas
 
     private var lastQuery: String = ""
 
     var canLoadMore: Bool { !results.isEmpty && !isLoadingMore }
     var hasResults: Bool { !results.isEmpty }
 
-    func search(_ text: String? = nil) async {
+    /// 统一入口：安娜走 HTML 抓取，其余走公开接口 / Z-Library
+    func fetch(_ q: String, page: Int, app: AppState) async throws -> [BookResult] {
+        switch source {
+        case .annas:
+            return try await AnnasClient.shared.search(query: q, page: page, filters: filters)
+        case .gutenberg:
+            return try await PublicSources.gutenberg(q, page: page, language: filters.language)
+        case .openlibrary:
+            return try await PublicSources.openLibrary(q, page: page, language: filters.language)
+        case .archive:
+            return try await PublicSources.archive(q, page: page, language: filters.language)
+        case .zlibrary:
+            let (hits, blocked) = try await PublicSources.zlibrary(q, page: page, config: app.zl)
+            if blocked { throw AnnasError.challenge }
+            return hits
+        }
+    }
+
+    func search(_ text: String? = nil, app: AppState) async {
         let q = (text ?? query).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         lastQuery = q
@@ -26,9 +45,10 @@ final class SearchModel: ObservableObject {
         error = nil
         needsChallenge = false
         do {
-            let r = try await AnnasClient.shared.search(query: q, page: 1, filters: filters)
+            let r = try await fetch(q, page: 1, app: app)
             withAnimation(Motion.soft) { results = r }
             didSearch = true
+            if r.isEmpty { error = "没有结果，换个关键词或换一个书源" }
         } catch {
             withAnimation(Motion.quick) { results = [] }
             didSearch = true
@@ -37,20 +57,32 @@ final class SearchModel: ObservableObject {
         isLoading = false
     }
 
-    func loadMoreIfNeeded(current item: BookResult) async {
+    func loadMoreIfNeeded(current item: BookResult, app: AppState) async {
         guard canLoadMore, item.id == results.last?.id else { return }
         isLoadingMore = true
         page += 1
         do {
-            let r = try await AnnasClient.shared.search(query: lastQuery, page: page, filters: filters)
-            let known = Set(results.map(\.md5))
-            let fresh = r.filter { !known.contains($0.md5) }
+            let r = try await fetch(lastQuery, page: page, app: app)
+            let known = Set(results.map(\.id))
+            let fresh = r.filter { !known.contains($0.id) }
             if fresh.isEmpty { page -= 1 } else { results.append(contentsOf: fresh) }
         } catch {
             page -= 1
             handle(error)
         }
         isLoadingMore = false
+    }
+
+    func switchSource(_ next: BookSource, app: AppState) {
+        guard next != source else { return }
+        source = next
+        results = []
+        error = nil
+        didSearch = false
+        page = 1
+        if !lastQuery.isEmpty {
+            Task { await search(lastQuery, app: app) }
+        }
     }
 
     private func handle(_ error: Error) {
@@ -73,8 +105,10 @@ struct SearchView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         title
+                        sourceStrip
+                            .padding(.top, 14)
                         searchField
-                            .padding(.top, 18)
+                            .padding(.top, 12)
                         content
                     }
                     .padding(.horizontal, 18)
@@ -88,7 +122,7 @@ struct SearchView: View {
             }
             .sheet(isPresented: $showFilters) {
                 FilterSheet(filters: $model.filters) {
-                    Task { await model.search() }
+                    Task { await model.search(app: state) }
                 }
                 .presentationDetents([.height(360)])
                 .presentationDragIndicator(.visible)
@@ -122,12 +156,70 @@ struct SearchView: View {
                 .glassCapsule(padding: 0)
             }
 
-            Text("Anna's Archive · 电子书检索与下载")
+            Text(sourceSubtitle)
                 .font(.system(size: 11, design: .rounded))
                 .foregroundStyle(Palette.muted.opacity(0.85))
                 .kerning(0.4)
         }
         .padding(.top, 12)
+    }
+
+    private var sourceSubtitle: String {
+        switch model.source {
+        case .annas: return "Anna's Archive · 5,000 万册全文检索"
+        case .gutenberg: return "Project Gutenberg · 7.5 万本公共领域经典"
+        case .openlibrary: return "Open Library · 可借可下，链到档案馆"
+        case .archive: return "Internet Archive · 千万级扫描本"
+        case .zlibrary: return state.zl.normalizedDomain.isEmpty
+            ? "Z-Library · 需在设置里填个人域名"
+            : "Z-Library · \(state.zl.normalizedDomain)"
+        }
+    }
+
+    // MARK: - 书源
+
+    private var emptyHint: String {
+        switch model.source {
+        case .annas: return "输入书名、作者或 ISBN。结果来自 Anna's Archive，文件下载到本机。"
+        case .gutenberg: return "古登堡只收公共领域：莎士比亚、简·奥斯汀、凡尔纳这类经典最全。"
+        case .openlibrary: return "Open Library 覆盖广，可“公开下载”的条目会直接给链接，其余跳到档案馆借阅。"
+        case .archive: return "档案馆按扫描本检索，外文书命中率高于中文书。"
+        case .zlibrary: return state.zl.normalizedDomain.isEmpty
+            ? "先在「设置」里填 Z-Library 的个人域名和登录 cookie。"
+            : "书名或 ISBN 都行；中文书用简体书名命中更高。"
+        }
+    }
+
+    private var sourceStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(BookSource.allCases) { s in
+                    Button {
+                        Haptic.select()
+                        model.switchSource(s, app: state)
+                    } label: {
+                        Text(s.short)
+                            .font(.system(size: 12, weight: model.source == s ? .semibold : .regular))
+                            .foregroundStyle(model.source == s ? Palette.ink : Palette.muted)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 7)
+                            .background {
+                                if model.source == s {
+                                    Capsule().fill(Palette.accent)
+                                }
+                            }
+                            .overlay {
+                                if model.source != s {
+                                    Capsule().stroke(Color.white.opacity(0.10), lineWidth: 0.8)
+                                }
+                            }
+                    }
+                    .buttonStyle(PressableStyle(scale: 0.93, event: .select))
+                }
+            }
+            .padding(.horizontal, 18)
+        }
+        .padding(.horizontal, -18)
     }
 
     private var dotColor: Color {
@@ -216,7 +308,7 @@ struct SearchView: View {
                                title: model.didSearch ? "没有找到" : "搜一本书",
                                message: model.didSearch
                                ? "换个关键词试试；中文书用简体书名，外文书加作者姓氏更准。"
-                               : "输入书名、作者或 ISBN。结果来自 Anna's Archive，文件下载到本机。")
+                               : emptyHint)
                     .padding(.top, 40)
             }
         } else {
@@ -256,7 +348,7 @@ struct SearchView: View {
                     BookRow(book: book)
                 }
                 .buttonStyle(PressableStyle(scale: 0.985, event: .tap))
-                .task { await model.loadMoreIfNeeded(current: book) }
+                .task { await model.loadMoreIfNeeded(current: book, app: state) }
             }
 
             if model.isLoadingMore {
@@ -311,7 +403,7 @@ struct SearchView: View {
     @MainActor private func fire() {
         focused = false
         Haptic.pop()
-        Task { await model.search() }
+        Task { await model.search(app: state) }
     }
 }
 

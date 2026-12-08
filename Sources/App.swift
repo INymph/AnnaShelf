@@ -36,6 +36,12 @@ final class AppState: ObservableObject {
     @Published var accountKey: String {
         didSet { UserDefaults.standard.set(accountKey, forKey: "accountKey") }
     }
+    @Published var zl: ZLConfig {
+        didSet {
+            UserDefaults.standard.set(zl.domain, forKey: "zlDomain")
+            UserDefaults.standard.set(zl.cookie, forKey: "zlCookie")
+        }
+    }
     @Published var reach: Reach = .unknown
     @Published var lastStatus: Int = 0
     @Published var sessionNames: [String] = []
@@ -48,6 +54,8 @@ final class AppState: ObservableObject {
         let saved = UserDefaults.standard.string(forKey: "mirror") ?? Mirror.gl.rawValue
         mirror = Mirror(rawValue: saved) ?? .gl
         accountKey = UserDefaults.standard.string(forKey: "accountKey") ?? ""
+        zl = ZLConfig(domain: UserDefaults.standard.string(forKey: "zlDomain") ?? "",
+                      cookie: UserDefaults.standard.string(forKey: "zlCookie") ?? "")
         AnnasClient.shared.setMirror(mirror)
         CookieJar.shared.setMirror(mirror)
     }

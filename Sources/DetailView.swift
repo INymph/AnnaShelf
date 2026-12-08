@@ -14,6 +14,35 @@ final class DetailModel: ObservableObject {
     func load(_ book: BookResult) async {
         isLoading = true
         error = nil
+
+        // 公开书源没有 MD5 页，直接拿结果里带的链接；档案馆再补一次文件清单
+        if book.source != .annas {
+            var links: [URL] = []
+            if let d = book.direct { links.append(d) }
+            if book.source == .archive,
+               let extra = try? await PublicSources.archiveFiles(book.md5) {
+                links.append(contentsOf: extra.filter { $0 != book.direct })
+            }
+            if links.isEmpty, let p = book.page { links.append(p) }
+            detail = BookDetail(md5: book.md5,
+                                title: book.title,
+                                author: book.author,
+                                publisher: book.publisher,
+                                year: book.year,
+                                language: book.language,
+                                pages: "",
+                                isbn: "",
+                                description: "",
+                                coverURL: book.coverURL,
+                                slowLinks: links,
+                                fastLink: nil,
+                                rawTitle: book.title)
+            downloads = book.downloads
+            if links.isEmpty { error = "这个条目没有可下载的文件，可试试点右上角打开来源页" }
+            isLoading = false
+            return
+        }
+
         do {
             detail = try await AnnasClient.shared.detail(md5: book.md5)
         } catch {
@@ -54,17 +83,21 @@ struct DetailView: View {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Menu {
                     Button {
-                        UIPasteboard.general.string = AnnasClient.shared.base + "/md5/" + book.md5
+                        let link = book.page?.absoluteString
+                            ?? (AnnasClient.shared.base + "/md5/" + book.md5)
+                        UIPasteboard.general.string = link
                         Haptic.toggle(); note("链接已复制")
                     } label: { Label("复制页面链接", systemImage: "doc.on.doc") }
 
-                    Button {
-                        UIPasteboard.general.string = book.md5
-                        Haptic.toggle(); note("MD5 已复制")
-                    } label: { Label("复制 MD5", systemImage: "number") }
+                    if book.source == .annas {
+                        Button {
+                            UIPasteboard.general.string = book.md5
+                            Haptic.toggle(); note("MD5 已复制")
+                        } label: { Label("复制 MD5", systemImage: "number") }
+                    }
 
-                    if let d = model.detail, let first = d.slowLinks.first {
-                        Button { UIApplication.shared.open(first) } label: {
+                    if let link = (book.source == .annas ? model.detail?.slowLinks.first : book.page) {
+                        Button { UIApplication.shared.open(link) } label: {
                             Label("在浏览器中打开", systemImage: "safari")
                         }
                     }
@@ -165,6 +198,13 @@ struct DetailView: View {
 
     // MARK: - 主操作
 
+    private var actionLabel: String {
+        if book.source != .annas {
+            return book.direct != nil ? "下载 EPUB" : "打开来源页"
+        }
+        return state.hasKey ? "快速下载" : "下载"
+    }
+
     private var primaryAction: some View {
         VStack(spacing: 9) {
             Button {
@@ -177,7 +217,7 @@ struct DetailView: View {
                         Image(systemName: state.hasKey ? "bolt.fill" : "arrow.down")
                             .font(.system(size: 13, weight: .bold))
                     }
-                    Text(model.busy ? "解析中…" : (state.hasKey ? "快速下载" : "下载"))
+                    Text(model.busy ? "解析中…" : actionLabel)
                         .font(.system(size: 15, weight: .semibold, design: .rounded))
                 }
                 .foregroundStyle(Palette.ink)
@@ -186,9 +226,16 @@ struct DetailView: View {
             }
             .buttonStyle(PressableStyle(scale: 0.98, event: .pop))
             .glassStrong(radius: 17, padding: 0, tint: Palette.accent)
-            .disabled(model.busy || (!state.hasKey && model.detail?.slowLinks.isEmpty == true))
+            .disabled(model.busy || (!state.hasKey && book.source == .annas && model.detail?.slowLinks.isEmpty == true))
 
-            if model.needsChallenge {
+            if book.source != .annas {
+                Text(book.source == .gutenberg
+                     ? "公共领域作品，可直接下载 EPUB"
+                     : (book.source == .zlibrary ? "来自你配置的 Z-Library 个人域名" : "链接来自源站，速度取决于对方服务器"))
+                    .font(.system(size: 10.5, design: .rounded))
+                    .foregroundStyle(Palette.muted.opacity(0.85))
+                    .multilineTextAlignment(.center)
+            } else if model.needsChallenge {
                 Button {
                     Haptic.pop()
                     state.showChallenge = true
@@ -226,7 +273,7 @@ struct DetailView: View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(title: "信息")
             if let d = model.detail {
-                row("MD5", d.md5)
+                row(book.source == .annas ? "MD5" : "编号", d.md5)
                 if !d.publisher.isEmpty { row("出版社", d.publisher) }
                 if !d.year.isEmpty { row("年份", d.year) }
                 if !d.language.isEmpty { row("语言", d.language) }
@@ -266,6 +313,29 @@ struct DetailView: View {
 
     @MainActor private func startDownload() {
         guard !model.busy else { return }
+
+        // 公开书源：直接下结果里给的直链
+        if book.source != .annas {
+            if let direct = book.direct {
+                state.downloads.enqueue(url: direct, title: book.title, md5: book.md5,
+                                        suggestedName: suggestedName())
+                note("已加入下载队列")
+                Haptic.notify(true)
+            } else if let first = model.detail?.slowLinks.first {
+                state.downloads.enqueue(url: first, title: book.title, md5: book.md5,
+                                        suggestedName: suggestedName())
+                note("已加入下载队列")
+                Haptic.notify(true)
+            } else if let page = book.page {
+                Haptic.pop()
+                UIApplication.shared.open(page)
+            } else {
+                note("没有可下载的文件")
+                Haptic.notify(false)
+            }
+            return
+        }
+
         if state.hasKey {
             model.busy = true
             Task {

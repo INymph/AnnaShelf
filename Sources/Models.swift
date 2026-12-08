@@ -12,6 +12,51 @@ enum Mirror: String, CaseIterable, Identifiable {
     var label: String { "." + String(rawValue.split(separator: ".").last ?? "gl") }
 }
 
+// MARK: - 书源
+
+enum BookSource: String, CaseIterable, Identifiable {
+    case annas
+    case gutenberg
+    case openlibrary
+    case archive
+    case zlibrary
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .annas: return "安娜"
+        case .gutenberg: return "古登堡"
+        case .openlibrary: return "Open Library"
+        case .archive: return "档案馆"
+        case .zlibrary: return "Z-Library"
+        }
+    }
+
+    var short: String {
+        switch self {
+        case .annas: return "安娜"
+        case .gutenberg: return "古登堡"
+        case .openlibrary: return "OL"
+        case .archive: return "IA"
+        case .zlibrary: return "Z-Lib"
+        }
+    }
+
+    /// 需要用户自备凭据（会员密钥 / 个人域名 + cookie）
+    var needsCredential: Bool { self == .annas || self == .zlibrary }
+
+    var hint: String {
+        switch self {
+        case .annas: return "全站检索，会员密钥可走直链"
+        case .gutenberg: return "公共领域，EPUB 直下"
+        case .openlibrary: return "目录全，多数需借阅"
+        case .archive: return "扫描件与电子书，直链下载"
+        case .zlibrary: return "需个人域名与登录 cookie"
+        }
+    }
+}
+
 // MARK: - 搜索结果
 
 struct BookResult: Identifiable, Hashable {
@@ -25,8 +70,13 @@ struct BookResult: Identifiable, Hashable {
     var language: String
     var coverURL: URL?
     var downloads: Int?
+    var source: BookSource = .annas
+    /// 可直接下载的文件地址（古登堡 / 档案馆等）
+    var direct: URL?
+    /// 详情页或下载页
+    var page: URL?
 
-    var id: String { md5 }
+    var id: String { "\(source.rawValue):\(md5)" }
 
     var subtitle: String {
         let parts = [author, publisher].filter { !$0.isEmpty }
