@@ -43,18 +43,18 @@ jobs:
             -target AnnaShelf \
             -configuration Release \
             -sdk iphoneos \
-            -derivedDataPath build \
+            CONFIGURATION_BUILD_DIR="$PWD/dist" \
             ARCHS=arm64 \
             ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build | tail -n 60
+            build 2>&1 | tail -n 80
 
       - name: package ipa
         run: |
           set -euo pipefail
-          APP="build/Build/Products/Release-iphoneos/AnnaShelf.app"
+          APP="dist/AnnaShelf.app"
           test -d "$APP"
           rm -rf Payload AnnaShelf-iOS-unsigned.ipa
           mkdir -p Payload
