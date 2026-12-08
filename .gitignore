@@ -1,0 +1,9 @@
+build/
+DerivedData/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+*.ipa
+Payload/
+_icon_preview.png
+.DS_Store
