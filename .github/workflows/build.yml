@@ -84,13 +84,10 @@ jobs:
           set -euo pipefail
           V=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Payload/AnnaShelf.app/Info.plist)
           TAG="v${V}-b${{ github.run_number }}"
+          NOTES="安娜的档案 iOS 客户端（未签名）。液态玻璃界面 + CoreHaptics 触感。安装：自签（AltStore/Sideloadly）或 TrollStore，iOS 16.0+。"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" AnnaShelf-iOS-unsigned.ipa --clobber
           else
-            gh release create "$TAG" AnnaShelf-iOS-unsigned.ipa \
-              --title "AnnaShelf ${V}" \
-              --notes "安娜的档案 iOS 客户端（未签名）。
-搜索 / 详情 / 下载队列；液态玻璃界面 + CoreHaptics 触感。
-安装：自签（AltStore/Sideloadly）或 TrollStore，iOS 16.0+。" 
+            gh release create "$TAG" AnnaShelf-iOS-unsigned.ipa --title "AnnaShelf ${V}" --notes "$NOTES"
           fi
           echo "release: $TAG"
