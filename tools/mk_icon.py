@@ -33,31 +33,48 @@ def make_icon():
 
     d = ImageDraw.Draw(img, "RGBA")
 
-    # 书架基线
-    d.rounded_rectangle([S * 0.16, S * 0.775, S * 0.84, S * 0.792], radius=9, fill=(242, 241, 237, 40))
-
-    # 三本书脊
+    # 三本书：顶角圆、左侧高光、两道压印线；第三本略斜，靠在小腿上
     books = [
-        (0.200, 0.310, 0.505, (228, 164, 75, 255)),
-        (0.330, 0.445, 0.415, (242, 241, 237, 236)),
-        (0.465, 0.575, 0.560, (150, 122, 86, 255)),
+        (0.200, 0.312, 0.505, (228, 164, 75), 0),
+        (0.332, 0.448, 0.412, (242, 241, 237), 0),
+        (0.468, 0.578, 0.562, (150, 122, 86), -7),
     ]
-    for x0, x1, top, col in books:
-        d.rounded_rectangle([S * x0, S * top, S * x1, S * 0.775], radius=int(S * 0.018), fill=col)
-        # 书脊上的细线
-        for k in range(3):
-            yy = S * (top + 0.045 + k * 0.030)
-            if yy < S * 0.755:
-                d.rounded_rectangle([S * (x0 + 0.022), yy, S * (x1 - 0.022), yy + 6],
-                                    radius=3, fill=(0, 0, 0, 46))
+
+    # 落地阴影：书组下面一团柔光，取代生硬的书架线
+    sh = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).ellipse([S * 0.17, S * 0.735, S * 0.60, S * 0.800], fill=(0, 0, 0, 190))
+    sh = sh.filter(ImageFilter.GaussianBlur(S * 0.022))
+    img = Image.alpha_composite(img.convert("RGBA"), sh).convert("RGB")
+    d = ImageDraw.Draw(img, "RGBA")
+
+    for x0, x1, top, rgb, tilt in books:
+        bw, bh = int(S * (x1 - x0)), int(S * (0.772 - top))
+        layer = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+        ld = ImageDraw.Draw(layer, "RGBA")
+        ld.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=int(S * 0.024), fill=rgb + (255,))
+        ld.rounded_rectangle([int(S * 0.006), int(S * 0.014), int(S * 0.020), bh - int(S * 0.012)],
+                             radius=int(S * 0.005), fill=(255, 255, 255, 46))
+        for k in range(2):
+            yy = int(S * (0.052 + k * 0.036))
+            ld.rounded_rectangle([int(S * 0.026), yy, bw - int(S * 0.026), yy + 5],
+                                 radius=2, fill=(0, 0, 0, 40))
+        if tilt:
+            layer = layer.rotate(tilt, resample=Image.BICUBIC, expand=True)
+        pos = (int(S * x0) - (layer.width - bw) // 2, int(S * 0.772) - layer.height)
+        img.paste(layer, pos, layer)
+
+    d = ImageDraw.Draw(img, "RGBA")
 
     # 放大镜（检索）
-    cx, cy, r = S * 0.700, S * 0.300, S * 0.138
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(242, 241, 237, 245), width=int(S * 0.030))
-    d.ellipse([cx - r * 0.72, cy - r * 0.72, cx + r * 0.72, cy + r * 0.72],
-              fill=(11, 12, 14, 170))
-    d.line([cx + r * 0.72, cy + r * 0.72, cx + r * 1.42, cy + r * 1.42],
-           fill=(242, 241, 237, 245), width=int(S * 0.034))
+    cx, cy, r = S * 0.700, S * 0.296, S * 0.140
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(242, 241, 237, 240), width=int(S * 0.026))
+    d.ellipse([cx - r * 0.74, cy - r * 0.74, cx + r * 0.74, cy + r * 0.74],
+              fill=(9, 10, 12, 190))
+    d.line([cx + r * 0.70, cy + r * 0.70, cx + r * 1.44, cy + r * 1.44],
+           fill=(242, 241, 237, 240), width=int(S * 0.032))
+    # 镜片里的一点暖光，呼应界面
+    d.ellipse([cx - r * 0.42, cy - r * 0.46, cx - r * 0.02, cy - r * 0.06],
+              fill=(228, 164, 75, 40))
 
     # 外描边，避免纯黑边贴边
     d.rounded_rectangle([1, 1, S - 2, S - 2], radius=int(S * 0.22),
